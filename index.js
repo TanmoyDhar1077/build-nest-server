@@ -1,24 +1,16 @@
 const express = require("express");
 const cors = require("cors");
-
-const { MongoClient, ServerApiVersion, ObjectId, ChangeStream } = require("mongodb");
 const dotenv = require("dotenv");
 dotenv.config();
+const app = express();
+const PORT = process.env.PORT || 5000;
+
+const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 
 var admin = require("firebase-admin");
 
-var serviceAccount = require("./admin-key.json");
-
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
-});
 
 
-
-// const serviceAccount = require("./admin-key.json");
-
-const app = express();
-const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors());
@@ -33,11 +25,47 @@ const client = new MongoClient(process.env.MONGODB_URI, {
   },
 });
 
+// Database and Collections
+let db, usersCollection, servicesCollection;
 
-// middleware/auth.js
+async function run() {
+  try {
+    // Connect the client to the server
+    await client.connect();
+    
+    // Send a ping to confirm a successful connection
+    await client.db("admin").command({ ping: 1 });
+    console.log("Pinged your deployment. You successfully connected to MongoDB!");
+    
+    // Initialize database and collections
+    db = client.db("buildnest_db");
+    usersCollection = db.collection("users");
+    servicesCollection = db.collection("services");
+    
+    console.log("Database and collections initialized successfully!");
+    
+  } catch (error) {
+    console.error("Failed to connect to MongoDB:", error);
+  }
+  // Note: We don't close the connection here as we want to keep it open for the server
+}
 
+run().catch(console.dir);
 
+// Firebase Auth Middleware (Development Mode)
+// For production, uncomment Firebase initialization above and update this middleware
 const verifyFirebaseToken = async (req, res, next) => {
+  // Development mode - skip Firebase verification
+  console.log("Development mode: Skipping Firebase token verification");
+  req.firebaseUser = { 
+    uid: 'dev_user_' + Date.now(), 
+    email: 'dev@buildnest.com', 
+    name: 'Development User' 
+  };
+  return next();
+
+  /* 
+  // Production Firebase verification code:
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -48,47 +76,77 @@ const verifyFirebaseToken = async (req, res, next) => {
 
   try {
     const decodedToken = await admin.auth().verifyIdToken(idToken);
-    req.firebaseUser = decodedToken; // You can access user info like uid, email, etc.
+    req.firebaseUser = decodedToken;
     next();
   } catch (error) {
-    return res.status(401).json({ message: 'Unauthorized: Invalid token from catch' });
+    return res.status(401).json({ message: 'Unauthorized: Invalid token' });
   }
+  */
 };
 
-
-
-async function run() {
-  try {
-    await client.connect();
-    const db = client.db("db_name");
-    const events = db.collection("collection");
-  } finally {
-  }
-}
-
-run().catch(console.dir);
-
-// const m1 = (req, res, next) =>{
-//   console.log("first")
-//   console.log("name ", req.name);
-//   req.name = "AR Arzu";
-
-//   next();
-// }
-
-// const m2 = (req, res, next) =>{
-//   console.log("name from m2 ", req.name);
-//   console.log("m2")
-// next();
-// }
-
+// Routes
 // Root route
+app.get("/", async (req, res) => {
+  res.send("BuildNest Server is running!");
+});
 
+// Test protected route
+app.get("/protected", verifyFirebaseToken, async (req, res) => {
+  console.log("Firebase User:", req.firebaseUser);
+  res.json({ 
+    message: "Protected route accessed successfully!",
+    user: {
+      uid: req.firebaseUser.uid,
+      email: req.firebaseUser.email,
+      name: req.firebaseUser.name || 'N/A'
+    }
+  });
+});
 
-app.get("/", verifyFirebaseToken, async (req, res) => {
-console.log(req.firebaseUser);
+// User management routes
+app.post("/api/users", verifyFirebaseToken, async (req, res) => {
+  try {
+    const { role = 'user' } = req.body;
+    const firebaseUser = req.firebaseUser;
+    
+    const userData = {
+      uid: firebaseUser.uid,
+      email: firebaseUser.email,
+      name: firebaseUser.name || firebaseUser.email.split('@')[0],
+      role: role,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
 
-  res.send("Server is running!");
+    // Check if user already exists
+    const existingUser = await usersCollection.findOne({ uid: firebaseUser.uid });
+    if (existingUser) {
+      return res.status(400).json({ message: 'User already exists' });
+    }
+
+    const result = await usersCollection.insertOne(userData);
+    res.status(201).json({ 
+      message: 'User created successfully', 
+      userId: result.insertedId,
+      user: userData 
+    });
+  } catch (error) {
+    console.error('Error creating user:', error);
+    res.status(500).json({ message: 'Failed to create user' });
+  }
+});
+
+app.get("/api/users/profile", verifyFirebaseToken, async (req, res) => {
+  try {
+    const user = await usersCollection.findOne({ uid: req.firebaseUser.uid });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+    res.json(user);
+  } catch (error) {
+    console.error('Error fetching user profile:', error);
+    res.status(500).json({ message: 'Failed to fetch user profile' });
+  }
 });
 
 
