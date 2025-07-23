@@ -26,7 +26,7 @@ const client = new MongoClient(process.env.MONGODB_URI, {
 });
 
 // Database and Collections
-let db, usersCollection, servicesCollection;
+let db, users;
 
 async function run() {
   try {
@@ -38,10 +38,9 @@ async function run() {
     console.log("Pinged your deployment. You successfully connected to MongoDB!");
     
     // Initialize database and collections
-    db = client.db("buildnest_db");
-    usersCollection = db.collection("users");
-    servicesCollection = db.collection("services");
-    
+    db = client.db("BuilNest");
+    users = db.collection("users");
+
     console.log("Database and collections initialized successfully!");
     
   } catch (error) {
@@ -119,12 +118,12 @@ app.post("/api/users", verifyFirebaseToken, async (req, res) => {
     };
 
     // Check if user already exists
-    const existingUser = await usersCollection.findOne({ uid: firebaseUser.uid });
+    const existingUser = await users.findOne({ uid: firebaseUser.uid });
     if (existingUser) {
       return res.status(400).json({ message: 'User already exists' });
     }
 
-    const result = await usersCollection.insertOne(userData);
+    const result = await users.insertOne(userData);
     res.status(201).json({ 
       message: 'User created successfully', 
       userId: result.insertedId,
@@ -138,7 +137,7 @@ app.post("/api/users", verifyFirebaseToken, async (req, res) => {
 
 app.get("/api/users/profile", verifyFirebaseToken, async (req, res) => {
   try {
-    const user = await usersCollection.findOne({ uid: req.firebaseUser.uid });
+    const user = await users.findOne({ uid: req.firebaseUser.uid });
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
