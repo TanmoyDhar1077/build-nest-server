@@ -13,10 +13,7 @@ var admin = require("firebase-admin");
 
 
 // Middleware
-app.use(cors({
-  origin: ['http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173'],
-  credentials: true
-}));
+app.use(cors({ origin: '*' }));
 app.use(express.json());
 
 // MongoDB Connection
@@ -66,10 +63,8 @@ const verifyFirebaseToken = async (req, res, next) => {
     email: 'dev@buildnest.com', 
     name: 'Development User' 
   };
-  return next();
 
-  /* 
-  // Production Firebase verification code:
+  // Production Firebase verification code 
   const authHeader = req.headers.authorization;
 
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -85,7 +80,8 @@ const verifyFirebaseToken = async (req, res, next) => {
   } catch (error) {
     return res.status(401).json({ message: 'Unauthorized: Invalid token' });
   }
-  */
+  return next();
+  
 };
 
 // Routes
@@ -262,30 +258,34 @@ app.get("/api/apartments/:id", async (req, res) => {
 // Create new agreement
 app.post("/api/agreements", async (req, res) => {
   try {
-    const { userName, userEmail, floorNo, blockName, apartmentNo, rent } = req.body;
+    const { userName, userEmail, floorNo, blockName, apartmentNo, rent, status } = req.body;
     
     // Validate required fields
     if (!userName || !userEmail || !floorNo || !blockName || !apartmentNo || !rent) {
       return res.status(400).json({
         success: false,
-        message: 'All fields are required'
+        message: 'All fields are required',
+        received: req.body
       });
     }
     
-    // Check if user already has a pending or approved agreement
-    const existingAgreement = await agreements.findOne({
+    // Check if user already applied for this specific apartment
+    const duplicateApplication = await agreements.findOne({
       userEmail: userEmail,
+      floorNo,
+      blockName,
+      apartmentNo,
       status: { $in: ['pending', 'approved'] }
     });
     
-    if (existingAgreement) {
+    if (duplicateApplication) {
       return res.status(400).json({
         success: false,
-        message: 'You have already applied for an apartment'
+        message: 'You have already applied for this specific apartment'
       });
     }
     
-    // Check if this specific apartment already has a pending or approved agreement
+    // Check if this specific apartment already has a pending or approved agreement from any user
     const apartmentTaken = await agreements.findOne({
       floorNo,
       blockName,
@@ -307,7 +307,7 @@ app.post("/api/agreements", async (req, res) => {
       blockName,
       apartmentNo,
       rent,
-      status: 'pending',
+      status: status || 'pending',
       createdAt: new Date(),
       updatedAt: new Date()
     };
