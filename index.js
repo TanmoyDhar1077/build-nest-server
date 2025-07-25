@@ -6,15 +6,85 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
+const admin = require("firebase-admin");
 
-var admin = require("firebase-admin");
+// Initialize Firebase Admin SDK
+const serviceAccount = require("./admin-key.json");
 
+admin.initializeApp({
+  credential: admin.credential.cert(serviceAccount),
+  projectId: serviceAccount.project_id,
+});
 
-
+console.log("Firebase Admin SDK initialized successfully!");
 
 // Middleware
 app.use(cors({ origin: '*' }));
 app.use(express.json());
+
+// Authentication Middleware
+const authenticateUser = async (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(401).json({ 
+        success: false,
+        message: 'Authentication required. Please provide a valid token.' 
+      });
+    }
+
+    const idToken = authHeader.split(' ')[1];
+    const decodedToken = await admin.auth().verifyIdToken(idToken);
+    
+    // Get user data from database
+    const user = await users.findOne({ uid: decodedToken.uid });
+    
+    req.user = {
+      uid: decodedToken.uid,
+      email: decodedToken.email,
+      role: user?.role || 'user',
+      ...user
+    };
+    
+    next();
+  } catch (error) {
+    console.error('Authentication error:', error);
+    return res.status(401).json({ 
+      success: false,
+      message: 'Invalid or expired token. Please login again.' 
+    });
+  }
+};
+
+// Role-based authorization middleware
+const requireRole = (allowedRoles) => {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).json({ 
+        success: false,
+        message: 'Authentication required.' 
+      });
+    }
+
+    const userRole = req.user.role || 'user';
+    
+    if (!allowedRoles.includes(userRole)) {
+      return res.status(403).json({ 
+        success: false,
+        message: `Access denied. Required role: ${allowedRoles.join(' or ')}` 
+      });
+    }
+    
+    next();
+  };
+};
+
+// Admin-only middleware
+const requireAdmin = requireRole(['admin']);
+
+// Member or Admin middleware  
+const requireMemberOrAdmin = requireRole(['member', 'admin']);
 
 // MongoDB Connection
 const client = new MongoClient(process.env.MONGODB_URI, {
@@ -53,99 +123,129 @@ async function run() {
 
 run().catch(console.dir);
 
-// Firebase Auth Middleware (Development Mode)
-// For production, uncomment Firebase initialization above and update this middleware
-const verifyFirebaseToken = async (req, res, next) => {
-  // Development mode - skip Firebase verification
-  console.log("Development mode: Skipping Firebase token verification");
-  req.firebaseUser = { 
-    uid: 'dev_user_' + Date.now(), 
-    email: 'dev@buildnest.com', 
-    name: 'Development User' 
-  };
-
-  // Production Firebase verification code 
-  const authHeader = req.headers.authorization;
-
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Unauthorized: No token provided' });
-  }
-
-  const idToken = authHeader.split(' ')[1];
-
-  try {
-    const decodedToken = await admin.auth().verifyIdToken(idToken);
-    req.firebaseUser = decodedToken;
-    next();
-  } catch (error) {
-    return res.status(401).json({ message: 'Unauthorized: Invalid token' });
-  }
-  return next();
-  
-};
-
 // Routes
 // Root route
 app.get("/", async (req, res) => {
-  res.send("BuildNest Server is running!");
+  res.json({
+    success: true,
+    message: "BuildNest Server is running!",
+    timestamp: new Date().toISOString()
+  });
 });
 
-// Test protected route
-app.get("/protected", verifyFirebaseToken, async (req, res) => {
-  console.log("Firebase User:", req.firebaseUser);
-  res.json({ 
-    message: "Protected route accessed successfully!",
-    user: {
-      uid: req.firebaseUser.uid,
-      email: req.firebaseUser.email,
-      name: req.firebaseUser.name || 'N/A'
-    }
+// Health check route
+app.get("/api/health", async (req, res) => {
+  res.json({
+    success: true,
+    message: "Server is healthy",
+    timestamp: new Date().toISOString(),
+    database: db ? "connected" : "disconnected"
   });
 });
 
 // User management routes
-app.post("/api/users", verifyFirebaseToken, async (req, res) => {
+
+// Register/Create user profile
+app.post("/api/auth/register", authenticateUser, async (req, res) => {
   try {
     const { role = 'user' } = req.body;
-    const firebaseUser = req.firebaseUser;
+    const firebaseUser = req.user;
     
+    // Check if user already exists
+    const existingUser = await users.findOne({ uid: firebaseUser.uid });
+    if (existingUser) {
+      return res.status(400).json({ 
+        success: false,
+        message: 'User profile already exists' 
+      });
+    }
+
     const userData = {
       uid: firebaseUser.uid,
       email: firebaseUser.email,
-      name: firebaseUser.name || firebaseUser.email.split('@')[0],
+      name: firebaseUser.name || firebaseUser.email?.split('@')[0] || 'User',
       role: role,
       createdAt: new Date(),
       updatedAt: new Date()
     };
 
-    // Check if user already exists
-    const existingUser = await users.findOne({ uid: firebaseUser.uid });
-    if (existingUser) {
-      return res.status(400).json({ message: 'User already exists' });
-    }
-
     const result = await users.insertOne(userData);
+    
     res.status(201).json({ 
-      message: 'User created successfully', 
-      userId: result.insertedId,
-      user: userData 
+      success: true,
+      message: 'User profile created successfully', 
+      data: {
+        userId: result.insertedId,
+        ...userData 
+      }
     });
   } catch (error) {
     console.error('Error creating user:', error);
-    res.status(500).json({ message: 'Failed to create user' });
+    res.status(500).json({ 
+      success: false,
+      message: 'Failed to create user profile' 
+    });
   }
 });
 
-app.get("/api/users/profile", verifyFirebaseToken, async (req, res) => {
+// Get current user profile
+app.get("/api/auth/profile", authenticateUser, async (req, res) => {
   try {
-    const user = await users.findOne({ uid: req.firebaseUser.uid });
+    const user = await users.findOne({ uid: req.user.uid });
+    
     if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+      return res.status(404).json({ 
+        success: false,
+        message: 'User profile not found' 
+      });
     }
-    res.json(user);
+    
+    res.json({
+      success: true,
+      data: user
+    });
   } catch (error) {
     console.error('Error fetching user profile:', error);
-    res.status(500).json({ message: 'Failed to fetch user profile' });
+    res.status(500).json({ 
+      success: false,
+      message: 'Failed to fetch user profile' 
+    });
+  }
+});
+
+// Update user profile
+app.put("/api/auth/profile", authenticateUser, async (req, res) => {
+  try {
+    const { name } = req.body;
+    
+    const updateData = {
+      updatedAt: new Date()
+    };
+    
+    if (name) updateData.name = name;
+
+    const result = await users.updateOne(
+      { uid: req.user.uid },
+      { $set: updateData }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'User profile not found'
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'Profile updated successfully'
+    });
+  } catch (error) {
+    console.error('Error updating profile:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update profile'
+    });
   }
 });
 
@@ -154,8 +254,6 @@ app.get("/api/users/profile", verifyFirebaseToken, async (req, res) => {
 // Get all apartments with pagination and search
 app.get("/api/apartments", async (req, res) => {
   try {
-    console.log('Received request for apartments:', req.query);
-    
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 6;
     const minRent = req.query.minRent ? parseInt(req.query.minRent) : null;
@@ -171,12 +269,8 @@ app.get("/api/apartments", async (req, res) => {
       if (maxRent !== null) query.rent.$lte = maxRent;
     }
     
-    console.log('Query:', query);
-    console.log('Pagination:', { page, limit, skip });
-    
     // Check if apartments collection exists and has data
     const apartmentCount = await apartments.countDocuments();
-    console.log('Total apartments in database:', apartmentCount);
     
     if (apartmentCount === 0) {
       return res.json({
@@ -197,8 +291,6 @@ app.get("/api/apartments", async (req, res) => {
     const totalApartments = await apartments.countDocuments(query);
     const totalPages = Math.ceil(totalApartments / limit);
     
-    console.log('Filtered count:', totalApartments);
-    
     // Get apartments with pagination
     const apartmentList = await apartments
       .find(query)
@@ -206,8 +298,6 @@ app.get("/api/apartments", async (req, res) => {
       .skip(skip)
       .limit(limit)
       .toArray();
-    
-    console.log('Retrieved apartments:', apartmentList.length);
     
     res.json({
       success: true,
@@ -226,6 +316,123 @@ app.get("/api/apartments", async (req, res) => {
       success: false, 
       message: 'Failed to fetch apartments',
       error: error.message
+    });
+  }
+});
+
+// Create new apartment (admin only)
+app.post("/api/apartments", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { floorNo, blockName, apartmentNo, rent, image } = req.body;
+    
+    // Validate required fields
+    if (!floorNo || !blockName || !apartmentNo || !rent) {
+      return res.status(400).json({
+        success: false,
+        message: 'Required fields: floorNo, blockName, apartmentNo, rent'
+      });
+    }
+    
+    // Check if apartment already exists
+    const existingApartment = await apartments.findOne({
+      floorNo,
+      blockName,
+      apartmentNo
+    });
+    
+    if (existingApartment) {
+      return res.status(400).json({
+        success: false,
+        message: 'Apartment already exists'
+      });
+    }
+    
+    const apartmentData = {
+      floorNo,
+      blockName,
+      apartmentNo,
+      rent: parseInt(rent),
+      image: image || '',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      createdBy: req.user.uid
+    };
+    
+    const result = await apartments.insertOne(apartmentData);
+    
+    res.status(201).json({
+      success: true,
+      message: 'Apartment created successfully',
+      data: {
+        apartmentId: result.insertedId,
+        ...apartmentData
+      }
+    });
+  } catch (error) {
+    console.error('Error creating apartment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to create apartment'
+    });
+  }
+});
+
+// Update apartment (admin only)
+app.patch("/api/apartments/:id", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const updateData = { ...req.body };
+    delete updateData._id; // Remove _id if present
+    updateData.updatedAt = new Date();
+    updateData.updatedBy = req.user.uid;
+    
+    const result = await apartments.updateOne(
+      { _id: new ObjectId(req.params.id) },
+      { $set: updateData }
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Apartment not found'
+      });
+    }
+    
+    res.json({
+      success: true,
+      message: 'Apartment updated successfully'
+    });
+  } catch (error) {
+    console.error('Error updating apartment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update apartment'
+    });
+  }
+});
+
+// Delete apartment (admin only)
+app.delete("/api/apartments/:id", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const result = await apartments.deleteOne({
+      _id: new ObjectId(req.params.id)
+    });
+    
+    if (result.deletedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Apartment not found'
+      });
+    }
+    
+    res.json({
+      success: true,
+      message: 'Apartment deleted successfully'
+    });
+  } catch (error) {
+    console.error('Error deleting apartment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to delete apartment'
     });
   }
 });
@@ -255,23 +462,23 @@ app.get("/api/apartments/:id", async (req, res) => {
 
 // Agreement Routes
 
-// Create new agreement
-app.post("/api/agreements", async (req, res) => {
+// Create new agreement (requires authentication)
+app.post("/api/agreements", authenticateUser, async (req, res) => {
   try {
-    const { userName, userEmail, floorNo, blockName, apartmentNo, rent, status } = req.body;
+    const { floorNo, blockName, apartmentNo, rent } = req.body;
+    const { uid, email, name } = req.user;
     
     // Validate required fields
-    if (!userName || !userEmail || !floorNo || !blockName || !apartmentNo || !rent) {
+    if (!floorNo || !blockName || !apartmentNo || !rent) {
       return res.status(400).json({
         success: false,
-        message: 'All fields are required',
-        received: req.body
+        message: 'Required fields: floorNo, blockName, apartmentNo, rent'
       });
     }
     
     // Check if user already applied for this specific apartment
     const duplicateApplication = await agreements.findOne({
-      userEmail: userEmail,
+      userEmail: email,
       floorNo,
       blockName,
       apartmentNo,
@@ -301,13 +508,14 @@ app.post("/api/agreements", async (req, res) => {
     }
     
     const agreementData = {
-      userName,
-      userEmail,
+      userId: uid,
+      userName: name,
+      userEmail: email,
       floorNo,
       blockName,
       apartmentNo,
-      rent,
-      status: status || 'pending',
+      rent: parseInt(rent),
+      status: 'pending',
       createdAt: new Date(),
       updatedAt: new Date()
     };
@@ -331,8 +539,29 @@ app.post("/api/agreements", async (req, res) => {
   }
 });
 
-// Get user's agreements
-app.get("/api/agreements/user/:email", async (req, res) => {
+// Get current user's agreements (requires authentication)
+app.get("/api/agreements/my", authenticateUser, async (req, res) => {
+  try {
+    const userAgreements = await agreements
+      .find({ userEmail: req.user.email })
+      .sort({ createdAt: -1 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      data: userAgreements
+    });
+  } catch (error) {
+    console.error('Error fetching user agreements:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch agreements'
+    });
+  }
+});
+
+// Get user's agreements by email (admin only)
+app.get("/api/agreements/user/:email", authenticateUser, requireAdmin, async (req, res) => {
   try {
     const userEmail = req.params.email;
     const userAgreements = await agreements
@@ -354,7 +583,7 @@ app.get("/api/agreements/user/:email", async (req, res) => {
 });
 
 // Get all agreements (admin only)
-app.get("/api/agreements", async (req, res) => {
+app.get("/api/agreements", authenticateUser, requireAdmin, async (req, res) => {
   try {
     const page = parseInt(req.query.page) || 1;
     const limit = parseInt(req.query.limit) || 10;
@@ -384,6 +613,50 @@ app.get("/api/agreements", async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Failed to fetch agreements'
+    });
+  }
+});
+
+// Update agreement status (admin only)
+app.patch("/api/agreements/:id", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { status } = req.body;
+    
+    if (!['pending', 'approved', 'rejected'].includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Status must be pending, approved, or rejected'
+      });
+    }
+    
+    const result = await agreements.updateOne(
+      { _id: new ObjectId(req.params.id) },
+      { 
+        $set: { 
+          status, 
+          updatedAt: new Date(),
+          reviewedBy: req.user.uid,
+          reviewedAt: new Date()
+        } 
+      }
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Agreement not found'
+      });
+    }
+    
+    res.json({
+      success: true,
+      message: 'Agreement status updated successfully'
+    });
+  } catch (error) {
+    console.error('Error updating agreement:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to update agreement status'
     });
   }
 });
@@ -492,15 +765,6 @@ app.patch("/api/agreements/:id", async (req, res) => {
   }
 });
 
-
-
 app.listen(PORT, () => {
   console.log(`Server is listening on port ${PORT}`);
 });
-
-
-/*
-1. send token from client side
-2. receive from server
-3. decode the token from server
-*/
