@@ -5,6 +5,9 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+// Cors configuration
+app.use(cors({ origin: '*' }));
+
 const { MongoClient, ServerApiVersion, ObjectId } = require("mongodb");
 const admin = require("firebase-admin");
 
@@ -96,7 +99,7 @@ const client = new MongoClient(process.env.MONGODB_URI, {
 });
 
 // Database and Collections
-let db, users, apartments, agreements;
+let db, users, apartments, agreements, announcements, coupons, payments;
 
 async function run() {
   try {
@@ -112,6 +115,9 @@ async function run() {
     users = db.collection("users");
     apartments = db.collection("apartments");
     agreements = db.collection("agreements");
+    announcements = db.collection("announcements");
+    coupons = db.collection("coupons");
+    payments = db.collection("payments");
 
     console.log("Database and collections initialized successfully!");
     
@@ -144,6 +150,63 @@ app.get("/api/health", async (req, res) => {
 });
 
 // User management routes
+
+// Save user data after Firebase authentication
+app.post("/api/auth/save-user", async (req, res) => {
+  try {
+    const { uid, email, name, photoURL } = req.body;
+    
+    if (!uid || !email) {
+      return res.status(400).json({
+        success: false,
+        message: 'UID and email are required'
+      });
+    }
+    
+    // Check if user already exists
+    const existingUser = await users.findOne({ uid });
+    if (existingUser) {
+      return res.json({
+        success: true,
+        message: 'User already exists',
+        data: existingUser
+      });
+    }
+
+    const userData = {
+      uid,
+      email,
+      name: name || email.split('@')[0],
+      photoURL: photoURL || '',
+      role: 'user', // Default role
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      agreementAcceptDate: null,
+      apartmentInfo: {
+        floor: 'none',
+        block: 'none',
+        roomNo: 'none'
+      }
+    };
+
+    const result = await users.insertOne(userData);
+    
+    res.status(201).json({
+      success: true,
+      message: 'User saved successfully',
+      data: {
+        userId: result.insertedId,
+        ...userData
+      }
+    });
+  } catch (error) {
+    console.error('Error saving user:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to save user data'
+    });
+  }
+});
 
 // Register/Create user profile
 app.post("/api/auth/register", authenticateUser, async (req, res) => {
@@ -209,6 +272,31 @@ app.get("/api/auth/profile", authenticateUser, async (req, res) => {
     res.status(500).json({ 
       success: false,
       message: 'Failed to fetch user profile' 
+    });
+  }
+});
+
+// Get user by UID (public route for auth purposes)
+app.get("/api/users/:uid", async (req, res) => {
+  try {
+    const user = await users.findOne({ uid: req.params.uid });
+    
+    if (!user) {
+      return res.status(404).json({ 
+        success: false,
+        message: 'User not found' 
+      });
+    }
+    
+    res.json({
+      success: true,
+      data: user
+    });
+  } catch (error) {
+    console.error('Error fetching user:', error);
+    res.status(500).json({ 
+      success: false,
+      message: 'Failed to fetch user' 
     });
   }
 });
@@ -629,6 +717,34 @@ app.patch("/api/agreements/:id", authenticateUser, requireAdmin, async (req, res
       });
     }
     
+    // Get the agreement details first
+    const agreement = await agreements.findOne({ _id: new ObjectId(req.params.id) });
+    if (!agreement) {
+      return res.status(404).json({
+        success: false,
+        message: 'Agreement not found'
+      });
+    }
+    
+    // If approved, update user role to member and add apartment info
+    if (status === 'approved') {
+      await users.updateOne(
+        { email: agreement.userEmail },
+        {
+          $set: {
+            role: 'member',
+            agreementAcceptDate: new Date(),
+            apartmentInfo: {
+              floor: agreement.floorNo,
+              block: agreement.blockName,
+              roomNo: agreement.apartmentNo
+            },
+            updatedAt: new Date()
+          }
+        }
+      );
+    }
+    
     const result = await agreements.updateOne(
       { _id: new ObjectId(req.params.id) },
       { 
@@ -641,11 +757,9 @@ app.patch("/api/agreements/:id", authenticateUser, requireAdmin, async (req, res
       }
     );
     
-    if (result.matchedCount === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Agreement not found'
-      });
+    // Remove from agreements collection after processing
+    if (status !== 'pending') {
+      await agreements.deleteOne({ _id: new ObjectId(req.params.id) });
     }
     
     res.json({
@@ -661,106 +775,389 @@ app.patch("/api/agreements/:id", authenticateUser, requireAdmin, async (req, res
   }
 });
 
-// Add new apartment (admin only)
-app.post("/api/apartments", async (req, res) => {
+// Announcement Routes
+
+// Get all announcements
+app.get("/api/announcements", async (req, res) => {
   try {
-    const { image, floorNo, blockName, apartmentNo, rent, description, bedrooms, bathrooms, sqft, amenities } = req.body;
+    const announcementList = await announcements
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
     
-    // Validate required fields
-    if (!image || !floorNo || !blockName || !apartmentNo || !rent) {
-      return res.status(400).json({
-        success: false,
-        message: 'Required fields: image, floorNo, blockName, apartmentNo, rent'
-      });
-    }
-    
-    // Check if apartment already exists
-    const existingApartment = await apartments.findOne({
-      floorNo,
-      blockName,
-      apartmentNo
-    });
-    
-    if (existingApartment) {
-      return res.status(400).json({
-        success: false,
-        message: 'Apartment already exists with this floor, block, and apartment number'
-      });
-    }
-    
-    const apartmentData = {
-      image,
-      floorNo,
-      blockName,
-      apartmentNo,
-      rent: parseInt(rent),
-      description: description || '',
-      bedrooms: bedrooms || 1,
-      bathrooms: bathrooms || 1,
-      sqft: sqft || 0,
-      amenities: amenities || [],
-      isAvailable: true,
-      createdAt: new Date(),
-      updatedAt: new Date()
-    };
-    
-    const result = await apartments.insertOne(apartmentData);
-    
-    res.status(201).json({
+    res.json({
       success: true,
-      message: 'Apartment added successfully',
-      data: {
-        apartmentId: result.insertedId,
-        ...apartmentData
-      }
+      data: announcementList
     });
   } catch (error) {
-    console.error('Error adding apartment:', error);
+    console.error('Error fetching announcements:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to add apartment'
+      message: 'Failed to fetch announcements'
     });
   }
 });
 
-// Update agreement status (admin only)
-app.patch("/api/agreements/:id", async (req, res) => {
+// Create announcement (admin only)
+app.post("/api/announcements", authenticateUser, requireAdmin, async (req, res) => {
   try {
-    const { status } = req.body;
+    const { title, description } = req.body;
     
-    if (!['pending', 'approved', 'rejected'].includes(status)) {
+    if (!title || !description) {
       return res.status(400).json({
         success: false,
-        message: 'Status must be pending, approved, or rejected'
+        message: 'Title and description are required'
       });
     }
     
-    const result = await agreements.updateOne(
+    const announcementData = {
+      title,
+      description,
+      createdBy: req.user.uid,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    
+    const result = await announcements.insertOne(announcementData);
+    
+    res.status(201).json({
+      success: true,
+      message: 'Announcement created successfully',
+      data: {
+        announcementId: result.insertedId,
+        ...announcementData
+      }
+    });
+  } catch (error) {
+    console.error('Error creating announcement:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to create announcement'
+    });
+  }
+});
+
+// Coupon Routes
+
+// Get all coupons
+app.get("/api/coupons", authenticateUser, async (req, res) => {
+  try {
+    const couponList = await coupons
+      .find({})
+      .sort({ createdAt: -1 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      data: couponList
+    });
+  } catch (error) {
+    console.error('Error fetching coupons:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch coupons'
+    });
+  }
+});
+
+// Create coupon (admin only)
+app.post("/api/coupons", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { couponCode, discountPercentage, description, isAvailable = true } = req.body;
+    
+    if (!couponCode || !discountPercentage) {
+      return res.status(400).json({
+        success: false,
+        message: 'Coupon code and discount percentage are required'
+      });
+    }
+    
+    // Check if coupon already exists
+    const existingCoupon = await coupons.findOne({ couponCode });
+    if (existingCoupon) {
+      return res.status(400).json({
+        success: false,
+        message: 'Coupon code already exists'
+      });
+    }
+    
+    const couponData = {
+      couponCode,
+      discountPercentage: parseInt(discountPercentage),
+      description: description || '',
+      isAvailable,
+      createdBy: req.user.uid,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    };
+    
+    const result = await coupons.insertOne(couponData);
+    
+    res.status(201).json({
+      success: true,
+      message: 'Coupon created successfully',
+      data: {
+        couponId: result.insertedId,
+        ...couponData
+      }
+    });
+  } catch (error) {
+    console.error('Error creating coupon:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to create coupon'
+    });
+  }
+});
+
+// Update coupon availability (admin only)
+app.patch("/api/coupons/:id", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const { isAvailable } = req.body;
+    
+    const result = await coupons.updateOne(
       { _id: new ObjectId(req.params.id) },
-      { 
-        $set: { 
-          status, 
-          updatedAt: new Date() 
-        } 
+      {
+        $set: {
+          isAvailable,
+          updatedAt: new Date()
+        }
       }
     );
     
     if (result.matchedCount === 0) {
       return res.status(404).json({
         success: false,
-        message: 'Agreement not found'
+        message: 'Coupon not found'
       });
     }
     
     res.json({
       success: true,
-      message: 'Agreement status updated successfully'
+      message: 'Coupon availability updated successfully'
     });
   } catch (error) {
-    console.error('Error updating agreement:', error);
+    console.error('Error updating coupon:', error);
     res.status(500).json({
       success: false,
-      message: 'Failed to update agreement status'
+      message: 'Failed to update coupon'
+    });
+  }
+});
+
+// Validate coupon
+app.post("/api/coupons/validate", authenticateUser, async (req, res) => {
+  try {
+    const { couponCode } = req.body;
+    
+    const coupon = await coupons.findOne({ 
+      couponCode, 
+      isAvailable: true 
+    });
+    
+    if (!coupon) {
+      return res.status(404).json({
+        success: false,
+        message: 'Invalid or unavailable coupon'
+      });
+    }
+    
+    res.json({
+      success: true,
+      data: coupon
+    });
+  } catch (error) {
+    console.error('Error validating coupon:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to validate coupon'
+    });
+  }
+});
+
+// Payment Routes
+
+// Create payment (member only)
+app.post("/api/payments", authenticateUser, requireMemberOrAdmin, async (req, res) => {
+  try {
+    const { month, rent, couponCode } = req.body;
+    const { uid, email } = req.user;
+    
+    // Get user details
+    const user = await users.findOne({ uid });
+    if (!user || user.role !== 'member') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only members can make payments'
+      });
+    }
+    
+    let finalRent = rent;
+    let appliedCoupon = null;
+    
+    // Apply coupon if provided
+    if (couponCode) {
+      const coupon = await coupons.findOne({ 
+        couponCode, 
+        isAvailable: true 
+      });
+      
+      if (coupon) {
+        finalRent = rent - (rent * coupon.discountPercentage / 100);
+        appliedCoupon = coupon;
+      }
+    }
+    
+    const paymentData = {
+      userId: uid,
+      userEmail: email,
+      userName: user.name,
+      floor: user.apartmentInfo.floor,
+      block: user.apartmentInfo.block,
+      apartmentNo: user.apartmentInfo.roomNo,
+      month,
+      originalRent: rent,
+      finalRent,
+      couponApplied: appliedCoupon ? {
+        code: appliedCoupon.couponCode,
+        discount: appliedCoupon.discountPercentage
+      } : null,
+      status: 'completed',
+      createdAt: new Date()
+    };
+    
+    const result = await payments.insertOne(paymentData);
+    
+    res.status(201).json({
+      success: true,
+      message: 'Payment completed successfully',
+      data: {
+        paymentId: result.insertedId,
+        ...paymentData
+      }
+    });
+  } catch (error) {
+    console.error('Error processing payment:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to process payment'
+    });
+  }
+});
+
+// Get payment history for current user (member only)
+app.get("/api/payments/my", authenticateUser, requireMemberOrAdmin, async (req, res) => {
+  try {
+    const paymentHistory = await payments
+      .find({ userId: req.user.uid })
+      .sort({ createdAt: -1 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      data: paymentHistory
+    });
+  } catch (error) {
+    console.error('Error fetching payment history:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch payment history'
+    });
+  }
+});
+
+// Member Management Routes
+
+// Get all members (admin only)
+app.get("/api/members", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const members = await users
+      .find({ role: 'member' })
+      .sort({ createdAt: -1 })
+      .toArray();
+    
+    res.json({
+      success: true,
+      data: members
+    });
+  } catch (error) {
+    console.error('Error fetching members:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch members'
+    });
+  }
+});
+
+// Remove member (change role to user) (admin only)
+app.patch("/api/members/:email/remove", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const result = await users.updateOne(
+      { email: req.params.email, role: 'member' },
+      {
+        $set: {
+          role: 'user',
+          agreementAcceptDate: null,
+          apartmentInfo: {
+            floor: 'none',
+            block: 'none',
+            roomNo: 'none'
+          },
+          updatedAt: new Date()
+        }
+      }
+    );
+    
+    if (result.matchedCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Member not found'
+      });
+    }
+    
+    res.json({
+      success: true,
+      message: 'Member removed successfully'
+    });
+  } catch (error) {
+    console.error('Error removing member:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to remove member'
+    });
+  }
+});
+
+// Admin Statistics Routes
+
+// Get admin dashboard statistics (admin only)
+app.get("/api/admin/stats", authenticateUser, requireAdmin, async (req, res) => {
+  try {
+    const totalRooms = await apartments.countDocuments();
+    const totalUsers = await users.countDocuments({ role: 'user' });
+    const totalMembers = await users.countDocuments({ role: 'member' });
+    const occupiedRooms = totalMembers;
+    const availableRooms = totalRooms - occupiedRooms;
+    
+    const stats = {
+      totalRooms,
+      availableRooms,
+      occupiedRooms,
+      availableRoomsPercentage: totalRooms > 0 ? ((availableRooms / totalRooms) * 100).toFixed(1) : 0,
+      occupiedRoomsPercentage: totalRooms > 0 ? ((occupiedRooms / totalRooms) * 100).toFixed(1) : 0,
+      totalUsers,
+      totalMembers
+    };
+    
+    res.json({
+      success: true,
+      data: stats
+    });
+  } catch (error) {
+    console.error('Error fetching admin statistics:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch statistics'
     });
   }
 });
