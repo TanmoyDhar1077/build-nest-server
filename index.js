@@ -208,6 +208,55 @@ app.post("/api/auth/save-user", async (req, res) => {
   }
 });
 
+// Log password change activity
+app.post("/api/auth/password-changed", authenticateUser, async (req, res) => {
+  try {
+    const { uid, email, timestamp } = req.body;
+    
+    if (!uid || !email) {
+      return res.status(400).json({
+        success: false,
+        message: 'UID and email are required'
+      });
+    }
+
+    // Update user's lastPasswordChange timestamp
+    await users.updateOne(
+      { uid },
+      { 
+        $set: { 
+          lastPasswordChange: new Date(timestamp),
+          updatedAt: new Date()
+        }
+      }
+    );
+
+    // Optional: Log the activity (you can create a separate collection for security logs)
+    const activityLog = {
+      uid,
+      email,
+      activity: 'password_changed',
+      timestamp: new Date(timestamp),
+      ipAddress: req.ip,
+      userAgent: req.get('User-Agent')
+    };
+
+    // Insert into activity logs collection (optional)
+    // await activityLogs.insertOne(activityLog);
+
+    res.json({
+      success: true,
+      message: 'Password change logged successfully'
+    });
+  } catch (error) {
+    console.error('Error logging password change:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to log password change'
+    });
+  }
+});
+
 // Register/Create user profile
 app.post("/api/auth/register", authenticateUser, async (req, res) => {
   try {
