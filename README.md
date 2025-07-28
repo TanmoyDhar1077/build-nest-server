@@ -9,7 +9,7 @@ A comprehensive backend API for apartment management system that handles user au
 
 ## 🚀 Live Demo
 
-- **Frontend**: [BuildNest Live Site](https://your-frontend-url.netlify.app)
+- **Frontend**: [BuildNest Live Site](https://build-nest.netlify.app/)
 - **Backend API**: [BuildNest API](https://your-backend-url.vercel.app)
 
 ## 📋 Table of Contents
@@ -187,7 +187,7 @@ A comprehensive backend API for apartment management system that handles user au
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourusername/buildnest-server.git
+   git clone https://github.com/Programming-Hero-Web-Course4/b11a12-server-side-TanmoyDhar1077.git
    cd buildnest-server
    ```
 
@@ -565,14 +565,14 @@ Import the provided Postman collection for comprehensive API testing.
 
 ## 📄 License
 
-This project is licensed under the ISC License - see the [LICENSE](LICENSE) file for details.
+This project is making for learning purpose - see the [LICENSE](LICENSE) file for details.
 
 ## 👨‍💻 Author
 
 **Your Name**
-- GitHub: [@yourusername](https://github.com/yourusername)
-- LinkedIn: [Your LinkedIn](https://linkedin.com/in/yourprofile)
-- Email: your.email@example.com
+- GitHub: [GitHub](https://github.com/TanmoyDhar1077)
+- LinkedIn: [LinkedIn](https://linkedin.com/in/tanmoy-dhar-ripon-6126922ba)
+- Email: tanmoydhar1077@gmail.com
 
 ## 🙏 Acknowledgments
 
