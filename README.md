@@ -228,7 +228,7 @@ const response = await axios.get(`${baseURL}/api/endpoint`);
 
 ## 🔧 Environment Variables
 
-Create a `.env` file in the root directory:
+Create a `.env` file in the root directory with the following variables:
 
 ```env
 # Server Configuration
@@ -238,22 +238,40 @@ NODE_ENV=development
 # MongoDB Configuration
 MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/BuildNest?retryWrites=true&w=majority
 
-# Firebase Configuration (Optional - uses admin-key.json)
+# Firebase Admin SDK Configuration
 FIREBASE_PROJECT_ID=your-firebase-project-id
-
-# Security
-JWT_SECRET=your-jwt-secret-key
+FIREBASE_PRIVATE_KEY_ID=your-private-key-id
+FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nyour-private-key-here\n-----END PRIVATE KEY-----\n"
+FIREBASE_CLIENT_EMAIL=your-firebase-client-email
+FIREBASE_CLIENT_ID=your-firebase-client-id
+FIREBASE_AUTH_URI=https://accounts.google.com/o/oauth2/auth
+FIREBASE_TOKEN_URI=https://oauth2.googleapis.com/token
+FIREBASE_AUTH_PROVIDER_X509_CERT_URL=https://www.googleapis.com/oauth2/v1/certs
+FIREBASE_CLIENT_X509_CERT_URL=your-client-x509-cert-url
+FIREBASE_UNIVERSE_DOMAIN=googleapis.com
 
 # CORS Configuration
-CORS_ORIGIN=http://localhost:3000
+CORS_ORIGIN=*
 ```
 
 ### Firebase Setup
 
-1. Create a Firebase project
-2. Enable Authentication
-3. Generate Admin SDK private key
-4. Download `admin-key.json` and place in root directory
+**🔥 Environment Variables Approach (Recommended)**
+
+The application now uses environment variables for Firebase configuration instead of the `admin-key.json` file for better security:
+
+1. **Create a Firebase project**
+2. **Enable Authentication**
+3. **Generate Admin SDK private key**
+4. **Copy credentials to your `.env` file**
+
+**Benefits of Environment Variables:**
+- ✅ **Security**: Credentials not stored in code repository
+- ✅ **Flexibility**: Easy to change between environments
+- ✅ **Deployment**: Works seamlessly with cloud platforms
+- ✅ **Team Collaboration**: No sensitive files to share
+
+**Note**: The `admin-key.json` file is now optional and has been replaced with environment variable configuration.
 
 ## 🚀 Usage
 
