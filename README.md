@@ -104,6 +104,20 @@ A comprehensive backend API for apartment management system that handles user au
 
 ## 🔗 API Endpoints
 
+### 🔧 Client-Side Configuration
+
+The frontend application uses environment variables to configure API endpoints:
+
+```javascript
+// Frontend uses this pattern for all API calls:
+const baseURL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+const response = await axios.get(`${baseURL}/api/endpoint`);
+```
+
+**Environment Configuration:**
+- **Production**: Set `VITE_API_BASE_URL=https://build-nest-server.vercel.app` in `.env.local`
+- **Development**: Remove or comment out `VITE_API_BASE_URL` to use `http://localhost:5000`
+
 ### Authentication Routes (`/api/auth`)
 
 | Method | Endpoint | Description | Auth Required |
@@ -188,7 +202,7 @@ A comprehensive backend API for apartment management system that handles user au
 1. **Clone the repository**
    ```bash
    git clone https://github.com/Programming-Hero-Web-Course4/b11a12-server-side-TanmoyDhar1077.git
-   cd buildnest-server
+   cd build-nest-server
    ```
 
 2. **Install dependencies**
@@ -259,16 +273,21 @@ Use tools like Postman or curl to test the API:
 
 ```bash
 # Health check
-curl http://localhost:5000/api/health
+curl https://build-nest-server.vercel.app/api/health
 
 # Get all apartments
-curl http://localhost:5000/api/apartments
+curl https://build-nest-server.vercel.app/api/apartments
 
 # Create user (requires auth token)
-curl -X POST http://localhost:5000/api/auth/register \
+curl -X POST https://build-nest-server.vercel.app/api/auth/register \
   -H "Authorization: Bearer YOUR_FIREBASE_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"role": "user"}'
+
+# For local development, use:
+# curl http://localhost:5000/api/health
+# curl http://localhost:5000/api/apartments
+# curl -X POST http://localhost:5000/api/auth/register ...
 ```
 
 ## 🗄️ Database Schema
