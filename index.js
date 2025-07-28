@@ -19,7 +19,6 @@ admin.initializeApp({
   projectId: serviceAccount.project_id,
 });
 
-console.log("Firebase Admin SDK initialized successfully!");
 
 // Middleware
 app.use(cors({ origin: '*' }));
